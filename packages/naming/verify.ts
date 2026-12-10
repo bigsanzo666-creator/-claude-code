@@ -12,7 +12,7 @@ import {
   EIGHTY_ONE, number81, fourFrames, readFrames, middleStrokeCandidates, frameRows, FRAME_PLAIN,
   popularYears, popularList, popularitySource, popularityOf,
   nameField, byReading,
-  KOREAN_MEANINGS, koreanHanjaMeaning,
+  KOREAN_MEANINGS, koreanHanjaMeaning, hanja,
 } from './src/index.ts';
 
 let passed = 0, failed = 0;
@@ -441,6 +441,21 @@ section('알려진 글자 스무 개 고정 시험 (터진 뒤에 적은 것, 20
     const actual = koreanHanjaMeaning(char);
     check(`고정 시험: ${char} = ${expected}`, actual === expected, `기대: '${expected}', 실제: '${actual}'`);
   }
+}
+
+// ─── 원획 바로잡기 ───────────────────────────────────────────────
+/*
+ * 터진 뒤에 적은 것 (2026-12-10): 熙(빛날 희)를 15획으로 세고 있었다. 일반 옥편은 13획,
+ * 성명학 원획(강희자전·옥편 기준)은 14획이다. 15획을 내는 기준은 없다.
+ * 李(7)+熙 이름의 장년운이 22(흉)로 나와 「어떤 가운데 글자도 네 운이 다 길하지 않다」는
+ * 틀린 결론이 손님 리포트로 나갈 수 있었다. 원획 14획, 이체자 煕는 13획으로 맞춘다.
+ * 근거: 인터넷 한국작명연구원 인명용 한자 (熙 14획, 煕 13획).
+ */
+{
+  check('원획: 熙 = 14획', hanja('熙')?.strokes === 14, `실제 ${hanja('熙')?.strokes}`);
+  check('원획: 煕 = 13획', hanja('煕')?.strokes === 13, `실제 ${hanja('煕')?.strokes}`);
+  const f = readFrames([7], [11, 14]);
+  check('李(7) + ○(11) + 熙(14) — 장년운 21, 네 운이 모두 길', f.allGood === true);
 }
 
 console.log(`\n${'═'.repeat(60)}`);

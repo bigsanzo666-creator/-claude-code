@@ -5,6 +5,8 @@ export const INVITE_MIN_ORDER_KRW = 20000;
 export const COUNT_MIN_ORDER_KRW = 20000;
 export const INVITE_REWARD_DAYS = 30;
 export const INVITE_REWARD_NAME = `오늘의 운세 ${INVITE_REWARD_DAYS}일`;
+/** 택일 또는 작명 중 하나를 무료로 받는 소개 인원. 상품 화면 띠도 이 값을 쓴다 */
+export const NAMING_OR_DATE_TIER = 15;
 
 export interface RewardTier {
   tier: number;
@@ -19,7 +21,7 @@ export const REWARD_TIERS: RewardTier[] = [
   { tier: 5, kind: '월운세 6달 (달마다 1번)', type: '자동', description: '한 달 운세 여섯 달 무료' },
   { tier: 7, kind: '5만원 아래 점사 1개', type: '사장님', description: '5만원 아래 점사 1개 무료' },
   { tier: 10, kind: '신년운세 1개', type: '사장님', description: '신년운세 1개 무료' },
-  { tier: 15, kind: '택일 또는 작명 중 하나', type: '사장님', description: '택일 또는 작명 중 하나 무료' },
+  { tier: NAMING_OR_DATE_TIER, kind: '택일 또는 작명 중 하나', type: '사장님', description: '택일 또는 작명 중 하나 무료' },
   { tier: 20, kind: `${INVITE_REWARD_NAME} + 월운세 1년 + 신년운세 1개 + 택일 1회 + 작명 1회`, type: '사장님', description: `${INVITE_REWARD_NAME} + 월운세 1년치 + 신년운세 1개 + 택일 1회 + 작명 1회` },
 ];
 

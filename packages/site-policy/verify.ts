@@ -26,7 +26,7 @@ import { CATALOG, CATEGORIES, 시각을바꾼다, getPromoName } from '../commer
 import { PACKAGES, bundleMath } from '../commerce/src/packages.ts';
 import { orderable } from '../commerce/src/orderable.ts';
 import { WITHDRAWAL_WINDOW_DAYS, REFUND_DUE_BUSINESS_DAYS } from '../commerce/src/refund.ts';
-import { INVITE_MIN_ORDER_KRW, INVITE_DISCOUNT_KRW } from '../commerce/src/referral.ts';
+import { INVITE_MIN_ORDER_KRW, INVITE_DISCOUNT_KRW, INVITE_REWARD_NAME, NAMING_OR_DATE_TIER, REWARD_TIERS } from '../commerce/src/referral.ts';
 
 let passed = 0, failed = 0;
 const failures: string[] = [];
@@ -1854,10 +1854,21 @@ check('칸 높이를 고정하지 않는다 (글이 잘리지 않게)',
     .replace(/<span class="nb-brk">/g, '').replace(/<\/span>/g, '').replace(/<br>/g, ' ');
 
   check('벗 증표 바에 신령 말투 및 INVITE_DISCOUNT_KRW 반영',
-    묶음걷은목록.includes(`벗에게 ${INVITE_DISCOUNT_KRW.toLocaleString('ko-KR')}원 할인증표 보내고 그대도 역대급 보답을 받으시지요`));
+    묶음걷은목록.includes(`벗에게 ${INVITE_DISCOUNT_KRW.toLocaleString('ko-KR')}원 할인증표 보내고`));
+
+  // 사장님 결정 (2026-12-10): 광고에 친구 소개를 넣지 않고, 사이트에 들어온 사람이 이 띠로 알게 한다.
+  // 무료로 주는 것을 적었으면 그 조건(몇 명, 몇만 원 이상)도 같은 띠에 있어야 한다.
+  check('벗 증표 띠가 1명 보답과 작명·택일 단계를 상수로 적는다',
+    묶음걷은목록.includes(`벗 1명마다 ${INVITE_REWARD_NAME},`)
+    && 묶음걷은목록.includes(`${NAMING_OR_DATE_TIER}명이면 작명·택일 중 하나를 거저 드리지요`)
+    && REWARD_TIERS.some((t) => t.tier === NAMING_OR_DATE_TIER && t.kind.includes('작명') && t.kind.includes('택일')));
+
+  check('벗 증표 띠에 1명으로 세는 조건이 함께 있다',
+    묶음걷은목록.includes(`벗이 ${INVITE_MIN_ORDER_KRW / 10000}만원 이상 점사를 받아야 1명으로 셉니다`)
+    && PRODUCTS_CSS.includes('.spirits-invite-note{'));
 
   check('벗 증표 바가 마디째로만 줄이 바뀐다',
-    listHtml.includes('할인증표 보내고</span><br><span class="nb-brk">그대도 역대급 보답을 받으시지요')
+    listHtml.includes('할인증표 보내고</span><br><span class="nb-brk">벗 1명마다')
     && /\.nb-brk\{[^}]*white-space:nowrap/.test(PRODUCTS_CSS));
 }
 

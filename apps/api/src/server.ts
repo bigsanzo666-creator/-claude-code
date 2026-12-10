@@ -40,6 +40,7 @@ import {
   renderOrderNotFoundPage, renderOrderUnpaidPage,
   renderOrderPendingReportPage, renderOrderReportPage, renderInvitePage, renderAdminInvitePage,
   renderNamingCertificatePage, renderMetaPixelHead, renderAdminFunnelPage, computeFunnelMetrics,
+  renderInviteBar, INVITE_BAR_NOTE_CSS,
 } from '../../../packages/site-policy/src/index.ts';
 import {
   findProductImages, findHeroImage, findHeroVideo, findSpiritImages, findSceneImages,
@@ -335,7 +336,7 @@ const STUDIO_CONTAINER_HTML = `<div id="mobileContainer">
             <span class="spirits-free-arrow">→</span>
           </a>
         </div>
-        <a href="/invite" class="spirits-invite-bar"><span class="nb-brk">벗에게 ${INVITE_DISCOUNT_KRW.toLocaleString('ko-KR')}원 할인증표 보내고</span><br><span class="nb-brk">그대도 역대급 보답을 받으시지요 →</span></a>
+        ${renderInviteBar()}
       </div>
 
       <!-- 갈래 탭 11개 (가로 스크롤) -->
@@ -535,6 +536,7 @@ body {
 .spirits-free-arrow{font-size:13px;font-weight:700;color:#d4af37;flex-shrink:0;margin-left:3px}
 .spirits-invite-bar{display:block;margin:0 auto 16px;max-width:440px;width:100%;box-sizing:border-box;padding:10px 14px;background:rgba(212,175,55,0.08);border:1px solid rgba(212,175,55,0.25);border-radius:10px;color:#d4af37;font-size:13px;text-align:center;text-decoration:none;transition:background .2s,border-color .2s;font-weight:500;line-height:1.4}
 .spirits-invite-bar:hover{background:rgba(212,175,55,0.15);border-color:rgba(212,175,55,0.5);color:#f5f5f7}
+${INVITE_BAR_NOTE_CSS}
 /* 터진 뒤에 적은 것 (2026-10-06): 문구가 아무 자리에서나 잘려 뜻이 끊겼다. 마디째로만 줄이 바뀌게 묶는다. */
 .nb-brk{display:inline-block;white-space:nowrap}
 .nb-invite-banner{width:100%;background:rgba(20,40,25,0.95);border-bottom:1px solid #4ade80;color:#d1fae5;padding:10px 16px;box-sizing:border-box;font-size:14px;font-weight:600;z-index:9999;position:relative;text-align:center}

@@ -1,4 +1,4 @@
-import { INVITE_DISCOUNT_KRW, INVITE_MIN_ORDER_KRW, INVITE_REWARD_DAYS, INVITE_REWARD_NAME } from '../../commerce/src/referral.ts';
+import { INVITE_DISCOUNT_KRW, INVITE_MIN_ORDER_KRW, INVITE_REWARD_DAYS, INVITE_REWARD_NAME, NAMING_OR_DATE_TIER } from '../../commerce/src/referral.ts';
 /**
  * 벗의 증표 (친구 추천) 배지 및 공유 UI.
  */
@@ -239,3 +239,22 @@ export const REFERRAL_BADGE_SCRIPT = `
   }
 })();
 `;
+
+/**
+ * 상품 목록·첫 화면의 벗 증표 띠.
+ *
+ * 사장님 결정 (2026-12-10): 광고에는 친구 소개를 넣지 않는다. 사이트에 들어온 사람이
+ * 이 띠를 보고 「소개하면 작명·택일까지 무료로 받을 수 있구나」를 알게 한다.
+ * 조건(몇 명, 몇만 원 이상)을 숨기면 중요한 조건을 빼먹은 광고가 되므로 함께 적는다.
+ * 숫자는 전부 referral.ts 상수에서 온다.
+ */
+export function renderInviteBar(): string {
+  return `<a href="/invite" class="spirits-invite-bar">`
+    + `<span class="nb-brk">벗에게 ${INVITE_DISCOUNT_KRW.toLocaleString('ko-KR')}원 할인증표 보내고</span><br>`
+    + `<span class="nb-brk">벗 1명마다 ${INVITE_REWARD_NAME},</span> `
+    + `<span class="nb-brk">${NAMING_OR_DATE_TIER}명이면 작명·택일 중 하나를 거저 드리지요 →</span>`
+    + `<span class="spirits-invite-note">벗이 ${INVITE_MIN_ORDER_KRW / 10000}만원 이상 점사를 받아야 1명으로 셉니다</span>`
+    + `</a>`;
+}
+
+export const INVITE_BAR_NOTE_CSS = `.spirits-invite-note{display:block;margin-top:3px;font-size:11.5px;font-weight:400;color:#c8c2d4;opacity:.85}`;
