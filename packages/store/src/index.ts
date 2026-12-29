@@ -34,3 +34,4 @@ export async function migrate(pool: pg.Pool): Promise<void> {
 }
 
 export * from './referral.ts';
+export * from './visits.ts';

@@ -103,6 +103,16 @@ ALTER TABLE rewards ADD COLUMN IF NOT EXISTS used_count INTEGER NOT NULL DEFAULT
 ALTER TABLE rewards ADD COLUMN IF NOT EXISTS max_uses INTEGER;
 ALTER TABLE rewards ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMPTZ;
 ALTER TABLE rewards ADD COLUMN IF NOT EXISTS grant_count INTEGER NOT NULL DEFAULT 0;
+
+-- 날짜·경로·출처별 방문 합계만 센다 (IP·쿠키·기기 정보 등 개인 식별 정보 일절 없음)
+CREATE TABLE IF NOT EXISTS visit_counts (
+  day    DATE    NOT NULL,
+  path   TEXT    NOT NULL,
+  source TEXT    NOT NULL,
+  count  INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, path, source)
+);
+CREATE INDEX IF NOT EXISTS visit_counts_day_idx ON visit_counts (day);
 `;
 
 /** 연락처는 주문과 수명이 다르다 (동의 철회 전까지). 그래서 파일을 나눴다 */

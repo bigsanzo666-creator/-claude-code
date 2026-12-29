@@ -11,7 +11,7 @@
  */
 
 import { createPool, migrate, PostgresOrderStore, PostgresReportStore, RETENTION_YEARS,
-         PostgresContactStore, isPlausibleEmail, PostgresReferralStore } from './src/index.ts';
+         PostgresContactStore, isPlausibleEmail, PostgresReferralStore, PostgresVisitStore } from './src/index.ts';
 import { createOrder, markPending, markPaid, markFulfilled, markViewed, refundOrder,
          hasEntitlement, CATALOG, FakeGateway } from '../commerce/src/index.ts';
 
@@ -31,7 +31,7 @@ function check(label: string, ok: boolean, detail = '') {
 function section(t: string) { console.log(`\n${t}\n${'─'.repeat(60)}`); }
 
 const pool = createPool(url);
-await pool.query('DROP TABLE IF EXISTS reports, orders, contacts, invites, invite_uses, rewards CASCADE');
+await pool.query('DROP TABLE IF EXISTS reports, orders, contacts, invites, invite_uses, rewards, free_reading_logs, visit_counts CASCADE');
 
 section('1. 스키마');
 await migrate(pool);
@@ -41,8 +41,8 @@ check('두 번 실행해도 깨지지 않는다 (여러 대로 늘어도 안전)
 
 const tables = await pool.query<{ table_name: string }>(
   `SELECT table_name FROM information_schema.tables WHERE table_schema='public' ORDER BY 1`);
-check('여섯 테이블 생성 (contacts,invite_uses,invites,orders,reports,rewards)',
-  tables.rows.map((r) => r.table_name).join(',') === 'contacts,invite_uses,invites,orders,reports,rewards',
+check('여덟 테이블 생성 (contacts,free_reading_logs,invite_uses,invites,orders,reports,rewards,visit_counts)',
+  tables.rows.map((r) => r.table_name).join(',') === 'contacts,free_reading_logs,invite_uses,invites,orders,reports,rewards,visit_counts',
   tables.rows.map((r) => r.table_name).join(','));
 
 const idx = await pool.query<{ indexname: string }>(
@@ -252,6 +252,17 @@ const extPast = await referrals.extendDailyPass(expiredEmail, 30);
 const expPastMs = new Date(extPast.expiresAt!).getTime();
 const daysDiffPast = Math.round((expPastMs - Date.now()) / (24 * 60 * 60 * 1000));
 check('만료가 지난 줄에 extendDailyPass 를 부르면 지금부터 30일', daysDiffPast >= 29 && daysDiffPast <= 31, `${daysDiffPast}일 뒤`);
+
+section('9. 방문 합계 저장소 (visit_counts)');
+const visitStore = new PostgresVisitStore(pool2);
+await visitStore.increment('2026-12-29', '/', 'youtube');
+await visitStore.increment('2026-12-29', '/', 'youtube');
+await visitStore.increment('2026-12-29', '/products', 'direct');
+await visitStore.increment('2026-12-28', '/', 'instagram');
+const vRows = await visitStore.listByRange('2026-12-29', '2026-12-29');
+check('기간 내 방문 합계 조회', vRows.length === 2);
+check('같은 날짜·경로·출처는 count + 1로 누적', vRows.find((r) => r.path === '/' && r.source === 'youtube')?.count === 2);
+check('기간 밖 날짜는 제외', !vRows.some((r) => r.day === '2026-12-28'));
 
 await pool.end(); await pool2.end();
 console.log(`\n${'═'.repeat(60)}`);

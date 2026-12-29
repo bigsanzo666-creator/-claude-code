@@ -40,6 +40,7 @@ import {
   renderOrderNotFoundPage, renderOrderUnpaidPage,
   renderOrderPendingReportPage, renderOrderReportPage, renderInvitePage, renderAdminInvitePage,
   renderNamingCertificatePage, renderMetaPixelHead, renderAdminFunnelPage, computeFunnelMetrics,
+  parseKstDateRange,
   renderInviteBar, INVITE_BAR_NOTE_CSS,
 } from '../../../packages/site-policy/src/index.ts';
 import {
@@ -58,7 +59,65 @@ import { buildPreview, sampleFor, sampleNoticeFor } from './preview.ts';
 import { previewSections } from './preview-sections.ts';
 import { sendOrderMail, sendReportMail, sendTestMail, mailReady, redactKey } from './mail.ts';
 import { byReading, readSurname, goodPairs, koreanHanjaMeaning } from '../../../packages/naming/src/index.ts';
-import { type ReferralStore, MemoryReferralStore, type FreeReadingStore, MemoryFreeReadingStore, type FreeReadingLog } from '../../../packages/store/src/index.ts';
+import {
+  type ReferralStore, MemoryReferralStore,
+  type FreeReadingStore, MemoryFreeReadingStore, type FreeReadingLog,
+  type VisitStore, MemoryVisitStore, type VisitCountRow,
+} from '../../../packages/store/src/index.ts';
+
+/** 한국 시각(KST, UTC+9) 기준 YYYY-MM-DD 날짜 문자열 */
+export function kstDayString(now = new Date()): string {
+  return new Date(now.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+const BOT_UA_RE = /bot|crawler|spider/i;
+
+/**
+ * 방문 합계를 셀 요청인지 판별한다.
+ * - GET 요청만 센다 (HEAD·POST 등 제외)
+ * - User-Agent 에 bot·crawler·spider 가 들어 있으면 제외
+ * - 경로는 '/', '/products', '/products/:id' 만 센다 (/healthz, /admin/*, /api/*, 정적 파일 제외)
+ */
+export function isCountableVisit(
+  method: string | undefined,
+  pathname: string,
+  userAgent: string | undefined,
+): boolean {
+  if (method !== 'GET') return false;
+  if (userAgent && BOT_UA_RE.test(userAgent)) return false;
+  if (pathname === '/' || pathname === '/products') return true;
+  if (pathname.startsWith('/products/')) {
+    const rest = pathname.slice('/products/'.length);
+    return rest.length > 0 && !rest.includes('/');
+  }
+  return false;
+}
+
+/**
+ * 방문 출처 판별 순서:
+ * 1. 주소창 utm_source
+ * 2. 없으면 referer 호스트명으로 youtube / instagram / naver / tiktok / google / kakao 분류
+ * 3. 둘 다 없으면 direct
+ */
+export function resolveVisitSource(url: URL, referer: string | undefined): string {
+  const utm = url.searchParams.get('utm_source')?.trim();
+  if (utm) return utm.toLowerCase().slice(0, 64);
+
+  if (referer && referer.trim()) {
+    try {
+      const host = new URL(referer.trim()).hostname.toLowerCase();
+      if (host.includes('youtube.') || host === 'youtu.be' || host.endsWith('.youtu.be')) return 'youtube';
+      if (host.includes('instagram.')) return 'instagram';
+      if (host.includes('naver.')) return 'naver';
+      if (host.includes('tiktok.')) return 'tiktok';
+      if (host.includes('google.')) return 'google';
+      if (host.includes('kakao.') || host.includes('kakaocorp.')) return 'kakao';
+    } catch {
+      // 잘못된 referer 형식은 무시하고 direct 처리
+    }
+  }
+  return 'direct';
+}
 
 /**
  * 주인 통과 판정.
@@ -125,6 +184,8 @@ export interface ApiDeps {
   referrals?: ReferralStore;
   /** 무료 사주 명식 조회 기록 저장소 (개인정보 제외, UTM 유입 추적용) */
   freeReadings?: FreeReadingStore;
+  /** 날짜·경로·출처별 방문 합계 저장소 (IP·쿠키·기기 정보 미저장) */
+  visits?: VisitStore;
   /**
    * 신령이 모델로 말할 수 있는가.
    *
@@ -1533,6 +1594,25 @@ export function createApi(deps: ApiDeps) {
   const reports: ReportBox = deps.reportStore ?? new MemoryReportBox();
   const referrals: ReferralStore = deps.referrals ?? new MemoryReferralStore();
   const freeReadings: FreeReadingStore = deps.freeReadings ?? new MemoryFreeReadingStore();
+  const visits: VisitStore = deps.visits ?? new MemoryVisitStore();
+
+  /**
+   * 방문 세기는 응답을 기다리게 하지 않고 뒤에서 돌리며,
+   * DB 오류 등 어떤 실패가 나도 삼켜서 화면 응답을 막지 않는다.
+   */
+  function trackVisit(req: IncomingMessage): void {
+    try {
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      const ua = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : '';
+      if (!isCountableVisit(req.method, url.pathname, ua)) return;
+      const day = kstDayString();
+      const refHeader = typeof req.headers.referer === 'string' ? req.headers.referer : undefined;
+      const source = resolveVisitSource(url, refHeader);
+      void Promise.resolve(visits.increment(day, url.pathname, source)).catch(() => {});
+    } catch {
+      // 방문 세기 실패는 화면을 죽이지 않는다
+    }
+  }
 
   // 쿠키 없이 연달아 부르는 테스트나 인앱 브라우저 환경을 위한 최근 랜딩 UTM 기억소
   let lastAnonymousLandingUtm: UtmInfo | null = null;
@@ -1776,7 +1856,8 @@ export function createApi(deps: ApiDeps) {
 
   const routes: Record<string, (req: IncomingMessage, res: ServerResponse, id: string) => Promise<void>> = {
     /** 화면. 결제 설정을 주입해 내려준다 */
-    'GET /': async (_req, res) => {
+    'GET /': async (req, res) => {
+      trackVisit(req);
       const html = renderPage(
         checkout, business, haveImage, hero !== null, heroVideo !== null, haveFace, haveScene,
         gateVideo !== null, walkVideo !== null, gateWebm !== null, walkWebm !== null,
@@ -1825,10 +1906,11 @@ export function createApi(deps: ApiDeps) {
      * 카드사 등록심사가 "상품을 클릭했을 때 상세페이지가 제대로 되어 있는가"를
      * 본다. 목록에 설명이 다 있어도 들어갈 곳이 없으면 걸린다.
      */
-    'GET /products/:id': async (_req, res, id) => {
+    'GET /products/:id': async (req, res, id) => {
       const product = CATALOG[id as ProductId];
       if (!product) throw new HttpError(404, `없는 상품입니다: ${id}`);
-      const url = new URL(_req.url ?? '', 'http://localhost');
+      trackVisit(req);
+      const url = new URL(req.url ?? '', 'http://localhost');
       const initialQuery = {
         date: url.searchParams.get('date') || undefined,
         time: url.searchParams.get('time') || undefined,
@@ -2012,10 +2094,12 @@ export function createApi(deps: ApiDeps) {
       sendVideo(req, res, heroVideo);
     },
 
-    'GET /products': async (_req, res) =>
+    'GET /products': async (req, res) => {
+      trackVisit(req);
       sendHtml(res, renderProductsPage(
         business, checkout !== null, renderFooter(business), haveImage, haveFace, haveScene,
-      )),
+      ));
+    },
 
     /*
      * 택일 — 수술로 낳는 날 고르기.
@@ -3041,6 +3125,7 @@ export function createApi(deps: ApiDeps) {
 
       let allOrders: Order[] = [];
       let allFreeReadings: FreeReadingLog[] = [];
+      let allVisits: VisitCountRow[] = [];
       let dbUnavailable = false;
       let dbNotice: string | undefined;
 
@@ -3065,6 +3150,16 @@ export function createApi(deps: ApiDeps) {
         }
       }
 
+      if (!dbUnavailable) {
+        try {
+          const { startStr, endStr } = parseKstDateRange(startParam, endParam);
+          allVisits = await visits.listByRange(startStr, endStr);
+        } catch {
+          // 방문 표 조회 실패 시에도 나머지 퍼널 화면은 정상 표시한다
+          allVisits = [];
+        }
+      }
+
       if (!dbUnavailable && !process.env.DATABASE_URL && deps.orders instanceof MemoryOrderStore) {
         dbNotice = '데이터베이스 없음 (DATABASE_URL 미설정 — 현재 메모리 저장소 기준으로 계산합니다)';
       }
@@ -3072,6 +3167,7 @@ export function createApi(deps: ApiDeps) {
       const report = computeFunnelMetrics(allOrders, allFreeReadings, startParam, endParam, {
         dbUnavailable,
         dbNotice,
+        visits: allVisits,
       });
 
       const authParam = isAdminAuthed

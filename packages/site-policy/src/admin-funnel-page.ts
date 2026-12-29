@@ -23,6 +23,23 @@ export interface FreeReadingLogItem {
   createdAt: string;
 }
 
+export interface VisitCountItem {
+  day: string;
+  path: string;
+  source: string;
+  count: number;
+}
+
+export interface SourceConversionRow {
+  source: string;
+  visits: number;
+  freeReadings: number;
+  paidOrders: number;
+  revenueKrw: number;
+  visitToFreePct: number | null;
+  freeToPaidPct: number | null;
+}
+
 export interface FunnelRowMetrics {
   key: string;
   freeReadings: number;
@@ -40,6 +57,10 @@ export interface FunnelReportData {
   endKst: string;
   dbUnavailable?: boolean;
   dbNotice?: string;
+  visitOverview: {
+    total: SourceConversionRow;
+    bySource: SourceConversionRow[];
+  };
   total: FunnelRowMetrics;
   bySource: FunnelRowMetrics[];
   byContent: FunnelRowMetrics[];
@@ -94,13 +115,37 @@ export function computeFunnelMetrics(
   freeReadings: FreeReadingLogItem[],
   startKst?: string | null,
   endKst?: string | null,
-  options?: { dbUnavailable?: boolean; dbNotice?: string },
+  options?: { dbUnavailable?: boolean; dbNotice?: string; visits?: VisitCountItem[] },
 ): FunnelReportData {
   const { startStr, endStr, startMs, endMs } = parseKstDateRange(startKst, endKst);
   const total = emptyRow('전체');
   const sourceMap = new Map<string, FunnelRowMetrics>();
   const contentMap = new Map<string, FunnelRowMetrics>();
   const campaignMap = new Map<string, FunnelRowMetrics>();
+  const convMap = new Map<string, { visits: number; freeReadings: number; paidOrders: number; revenueKrw: number }>();
+
+  const normSource = (raw?: string | null, fallback = '(미지정)') => {
+    const t = raw ? raw.trim().toLowerCase() : '';
+    return t || fallback;
+  };
+  const getConv = (key: string) => {
+    let row = convMap.get(key);
+    if (!row) {
+      row = { visits: 0, freeReadings: 0, paidOrders: 0, revenueKrw: 0 };
+      convMap.set(key, row);
+    }
+    return row;
+  };
+
+  let totalVisits = 0;
+  for (const v of options?.visits ?? []) {
+    if (!v.day || v.day < startStr || v.day > endStr) continue;
+    const cnt = Math.max(0, Number(v.count) || 0);
+    if (cnt === 0) continue;
+    const src = normSource(v.source, 'direct');
+    totalVisits += cnt;
+    getConv(src).visits += cnt;
+  }
 
   const getSourceRow = (raw?: string | null) => {
     const k = (raw && raw.trim()) ? raw.trim() : '(미지정)';
@@ -139,6 +184,7 @@ export function computeFunnelMetrics(
     getSourceRow(fr.utmSource).freeReadings++;
     getContentRow(fr.utmContent).freeReadings++;
     getCampaignRow(fr.utmCampaign).freeReadings++;
+    getConv(normSource(fr.utmSource)).freeReadings++;
   }
 
   for (const ord of orders) {
@@ -180,7 +226,41 @@ export function computeFunnelMetrics(
     applyToRow(getSourceRow(ord.utmSource));
     applyToRow(getContentRow(ord.utmContent));
     applyToRow(getCampaignRow(ord.utmCampaign));
+
+    const convRow = getConv(normSource(ord.utmSource));
+    convRow.paidOrders++;
+    convRow.revenueKrw += amt;
   }
+
+  const calcPct = (num: number, den: number): number | null =>
+    den > 0 ? Math.round((num / den) * 1000) / 10 : null;
+
+  const totalPaidOrders = total.firstOrders + total.upsellWithin12h + total.upsellAfter12h;
+  const visitTotal: SourceConversionRow = {
+    source: '전체',
+    visits: totalVisits,
+    freeReadings: total.freeReadings,
+    paidOrders: totalPaidOrders,
+    revenueKrw: total.totalRevenueKrw,
+    visitToFreePct: calcPct(total.freeReadings, totalVisits),
+    freeToPaidPct: calcPct(totalPaidOrders, total.freeReadings),
+  };
+
+  const visitBySource: SourceConversionRow[] = Array.from(convMap.entries())
+    .map(([source, m]) => ({
+      source,
+      visits: m.visits,
+      freeReadings: m.freeReadings,
+      paidOrders: m.paidOrders,
+      revenueKrw: m.revenueKrw,
+      visitToFreePct: calcPct(m.freeReadings, m.visits),
+      freeToPaidPct: calcPct(m.paidOrders, m.freeReadings),
+    }))
+    .sort((a, b) => {
+      if (a.source === '(미지정)' && b.source !== '(미지정)') return 1;
+      if (b.source === '(미지정)' && a.source !== '(미지정)') return -1;
+      return b.visits - a.visits || b.revenueKrw - a.revenueKrw || b.freeReadings - a.freeReadings || a.source.localeCompare(b.source);
+    });
 
   const sortRows = (rows: FunnelRowMetrics[]) =>
     rows.sort((a, b) => {
@@ -194,6 +274,10 @@ export function computeFunnelMetrics(
     endKst: endStr,
     dbUnavailable: options?.dbUnavailable,
     dbNotice: options?.dbNotice,
+    visitOverview: {
+      total: visitTotal,
+      bySource: visitBySource,
+    },
     total,
     bySource: sortRows(Array.from(sourceMap.values())),
     byContent: sortRows(Array.from(contentMap.values())),
@@ -207,6 +291,25 @@ function esc(s: string): string {
 
 function won(n: number): string {
   return `${Number(n || 0).toLocaleString('ko-KR')}원`;
+}
+
+function pctText(v: number | null): string {
+  return v === null ? '-' : `${v.toFixed(1)}%`;
+}
+
+function buildVisitMarkdownSection(overview: FunnelReportData['visitOverview']): string {
+  const lines = [
+    `### 0. 출처별 흐름 (들어온 횟수 → 무료 풀이 → 결제 → 매출)`,
+    `| 출처 | 들어온 횟수 | 무료 풀이 수 | 들어온→무료 비율 | 결제 수 | 무료→결제 비율 | 매출 |`,
+    `|---|---:|---:|---:|---:|---:|---:|`,
+  ];
+  const rows = [overview.total, ...overview.bySource];
+  for (const r of rows) {
+    lines.push(
+      `| ${r.source} | ${r.visits} | ${r.freeReadings} | ${pctText(r.visitToFreePct)} | ${r.paidOrders} | ${pctText(r.freeToPaidPct)} | ${won(r.revenueKrw)} |`,
+    );
+  }
+  return lines.join('\n');
 }
 
 function buildMarkdownSection(title: string, labelHeader: string, rows: FunnelRowMetrics[]): string {
@@ -276,6 +379,24 @@ const FUNNEL_CSS = `
 .fn-toast { font-size: 13px; color: #4ade80; font-weight: 600; display: none; }
 `;
 
+function renderVisitRows(overview: FunnelReportData['visitOverview']): string {
+  const rows = [overview.total, ...overview.bySource];
+  if (overview.bySource.length === 0 && overview.total.visits === 0 && overview.total.freeReadings === 0 && overview.total.paidOrders === 0) {
+    return `<tr><td colspan="7" class="fn-empty">선택한 기간에 해당하는 기록이 없습니다.</td></tr>`;
+  }
+  return rows.map((r, idx) => `
+    <tr${idx === 0 ? ' style="background:rgba(212,175,55,0.08);"' : ''}>
+      <td>${esc(r.source)}</td>
+      <td>${r.visits.toLocaleString('ko-KR')}회</td>
+      <td>${r.freeReadings.toLocaleString('ko-KR')}건</td>
+      <td>${pctText(r.visitToFreePct)}</td>
+      <td>${r.paidOrders.toLocaleString('ko-KR')}건</td>
+      <td>${pctText(r.freeToPaidPct)}</td>
+      <td><b>${won(r.revenueKrw)}</b></td>
+    </tr>
+  `).join('');
+}
+
 function renderTableRows(rows: FunnelRowMetrics[]): string {
   if (rows.length === 0) {
     return `<tr><td colspan="9" class="fn-empty">선택한 기간에 해당하는 기록이 없습니다.</td></tr>`;
@@ -305,6 +426,8 @@ export function renderAdminFunnelPage(
 
   const mdFull = [
     `# 늘봄사주 퍼널 숫자 (${report.startKst} ~ ${report.endKst}, 한국 시각 KST)`,
+    '',
+    buildVisitMarkdownSection(report.visitOverview),
     '',
     buildMarkdownSection('1. 전체 합계', '구분', [report.total]),
     '',
@@ -356,6 +479,26 @@ ${FUNNEL_CSS}
     </div>
     <button type="submit" class="fn-btn" id="fnSubmitBtn">보기</button>
   </form>
+
+  <h2 class="fn-sec">0. 출처별 흐름: 들어온 횟수 → 무료 풀이 → 결제 → 매출 (${esc(report.startKst)} ~ ${esc(report.endKst)})</h2>
+  <div class="fn-card">
+    <table class="fn-tbl" id="fnTableVisitFlow">
+      <thead>
+        <tr>
+          <th>출처</th>
+          <th>들어온 횟수</th>
+          <th>무료 풀이 수</th>
+          <th>들어온→무료 비율</th>
+          <th>결제 수</th>
+          <th>무료→결제 비율</th>
+          <th>매출</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${renderVisitRows(report.visitOverview)}
+      </tbody>
+    </table>
+  </div>
 
   <h2 class="fn-sec">1. 전체 합계 (${esc(report.startKst)} ~ ${esc(report.endKst)})</h2>
   <div class="fn-card">

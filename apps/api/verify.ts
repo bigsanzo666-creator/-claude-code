@@ -5246,6 +5246,114 @@ section('첫 화면 뷰어 묶음 — process 없는 브라우저 상자에서 �
     /void sendReportMail\(\{[\s\S]{0,400}?productId: viewed\.productId,[\s\S]{0,80}?reading: \(viewed as any\)\.reading/.test(서버));
 }
 
+/*
+ * BIG-66: 사이트에 들어온 사람 세기 — 날짜·경로·출처별 합계만 세고,
+ * 주인 화면(/admin/funnel)에 출처별 「들어온 횟수 → 무료 풀이 → 결제 → 매출」과 전환율을 표시한다.
+ */
+{
+  section('BIG-66. 방문 합계 세기와 주인 화면 출처별 흐름 표');
+  const { isCountableVisit, resolveVisitSource, kstDayString } = await import('./src/server.ts');
+  const { MemoryVisitStore } = await import('../../packages/store/src/index.ts');
+  const { computeFunnelMetrics, renderAdminFunnelPage } = await import('../../packages/site-policy/src/index.ts');
+
+  // 1. 셀 화면·제외 경로·HEAD·봇 판별
+  check('첫 화면(/)·상품목록(/products)·상품상세(/products/:id)는 센다',
+    isCountableVisit('GET', '/', 'Mozilla/5.0')
+    && isCountableVisit('GET', '/products', 'Mozilla/5.0')
+    && isCountableVisit('GET', '/products/saju-report', 'Mozilla/5.0'));
+  check('/healthz·/admin/*·/api/*·정적파일은 세지 않는다',
+    !isCountableVisit('GET', '/healthz', 'Mozilla/5.0')
+    && !isCountableVisit('GET', '/admin/funnel', 'Mozilla/5.0')
+    && !isCountableVisit('GET', '/api/products', 'Mozilla/5.0')
+    && !isCountableVisit('GET', '/style.css', 'Mozilla/5.0')
+    && !isCountableVisit('GET', '/img/products/saju-report', 'Mozilla/5.0')
+    && !isCountableVisit('GET', '/terms', 'Mozilla/5.0'));
+  check('HEAD 요청과 bot·crawler·spider User-Agent 는 세지 않는다',
+    !isCountableVisit('HEAD', '/', 'Mozilla/5.0')
+    && !isCountableVisit('GET', '/', 'Googlebot/2.1')
+    && !isCountableVisit('GET', '/', 'CustomCrawler/1.0')
+    && !isCountableVisit('GET', '/', 'Baiduspider'));
+
+  // 2. 출처 판별 순서 (utm_source → referer → direct)
+  check('utm_source 가 있으면 referer 보다 우선한다',
+    resolveVisitSource(new URL('http://localhost/?utm_source=youtube'), 'https://l.instagram.com/') === 'youtube');
+  check('utm_source 가 없으면 referer 도메인으로 6대 출처를 분류한다',
+    resolveVisitSource(new URL('http://localhost/'), 'https://m.youtube.com/shorts/abc') === 'youtube'
+    && resolveVisitSource(new URL('http://localhost/'), 'https://l.instagram.com/') === 'instagram'
+    && resolveVisitSource(new URL('http://localhost/'), 'https://clip.naver.com/abc') === 'naver'
+    && resolveVisitSource(new URL('http://localhost/'), 'https://www.tiktok.com/@neulbom') === 'tiktok'
+    && resolveVisitSource(new URL('http://localhost/'), 'https://www.google.com/search?q=saju') === 'google'
+    && resolveVisitSource(new URL('http://localhost/'), 'https://pf.kakao.com/_abc') === 'kakao');
+  check('둘 다 없으면 direct 로 분류한다',
+    resolveVisitSource(new URL('http://localhost/'), undefined) === 'direct'
+    && resolveVisitSource(new URL('http://localhost/'), 'https://example.org/') === 'direct');
+
+  // 3. 방문 저장소가 실패(reject/throw)해도 화면은 200 으로 정상 응답한다
+  const { createServer: makeHttpServer } = await import('node:http');
+  const brokenVisitStore = {
+    async increment() { throw new Error('DB DOWN SIMULATED'); },
+    async listByRange() { throw new Error('DB DOWN SIMULATED'); },
+  };
+  const brokenServer = makeHttpServer(createApi({
+    gateway,
+    orders: new MemoryOrderStore(),
+    generate: async () => ({ text: 'ok' }),
+    business,
+    visits: brokenVisitStore,
+  }));
+  await new Promise<void>((r) => brokenServer.listen(0, r));
+  const bPort = (brokenServer.address() as any).port;
+  try {
+    const rHome = await fetch(`http://127.0.0.1:${bPort}/?utm_source=youtube`, { headers: { 'user-agent': 'Mozilla/5.0' } });
+    const rProd = await fetch(`http://127.0.0.1:${bPort}/products`, { headers: { 'user-agent': 'Mozilla/5.0' } });
+    const rTerms = await fetch(`http://127.0.0.1:${bPort}/terms`, { headers: { 'user-agent': 'Mozilla/5.0' } });
+    check('방문 저장소가 실패해도 /, /products, /terms 가 모두 200 이다',
+      rHome.status === 200 && rProd.status === 200 && rTerms.status === 200,
+      `${rHome.status}/${rProd.status}/${rTerms.status}`);
+  } finally {
+    brokenServer.close();
+  }
+
+  // 4. 정상 메모리 방문 저장소 + 주인 화면(/admin/funnel) 출처별 흐름 표·전환율 검증
+  const today = kstDayString();
+  const memVisits = new MemoryVisitStore();
+  await memVisits.increment(today, '/', 'youtube');
+  await memVisits.increment(today, '/', 'youtube');
+  await memVisits.increment(today, '/products', 'youtube');
+  await memVisits.increment(today, '/products/saju-report', 'youtube');
+  await memVisits.increment(today, '/', 'naver');
+  await memVisits.increment(today, '/', 'naver');
+  const vRows = await memVisits.listByRange(today, today);
+  const sampleFree = [
+    { id: 'fr1', utmSource: 'youtube', utmMedium: null, utmCampaign: null, utmContent: null, fbclid: null, utmFirstSeenAt: null, createdAt: `${today}T10:00:00+09:00` },
+    { id: 'fr2', utmSource: 'youtube', utmMedium: null, utmCampaign: null, utmContent: null, fbclid: null, utmFirstSeenAt: null, createdAt: `${today}T11:00:00+09:00` },
+    { id: 'fr3', utmSource: 'naver', utmMedium: null, utmCampaign: null, utmContent: null, fbclid: null, utmFirstSeenAt: null, createdAt: `${today}T12:00:00+09:00` },
+  ];
+  const sampleOrders = [
+    {
+      id: 'ord_v1', productId: 'saju-report', amountKrw: 9900, status: 'paid', inputHash: 'h1',
+      paymentId: 'p1', noticeGiven: true, previewProvided: true, utmSource: 'youtube',
+      createdAt: `${today}T11:30:00+09:00`, paidAt: `${today}T11:30:00+09:00`, viewedAt: null, refundedAt: null, failureReason: null,
+    } as any,
+  ];
+  const rep = computeFunnelMetrics(sampleOrders, sampleFree, today, today, { visits: vRows });
+  const yt = rep.visitOverview.bySource.find((r) => r.source === 'youtube');
+  check('출처별 흐름: youtube 들어온 4 → 무료 2(50.0%) → 결제 1(50.0%) → 매출 9,900원',
+    Boolean(yt) && yt!.visits === 4 && yt!.freeReadings === 2 && yt!.paidOrders === 1
+    && yt!.revenueKrw === 9900 && yt!.visitToFreePct === 50 && yt!.freeToPaidPct === 50,
+    JSON.stringify(yt));
+  check('전체 합계: 들어온 6 → 무료 3(50.0%) → 결제 1(33.3%)',
+    rep.visitOverview.total.visits === 6 && rep.visitOverview.total.freeReadings === 3
+    && rep.visitOverview.total.paidOrders === 1 && rep.visitOverview.total.visitToFreePct === 50
+    && rep.visitOverview.total.freeToPaidPct === 33.3,
+    JSON.stringify(rep.visitOverview.total));
+  const funnelHtml = renderAdminFunnelPage(business, '', { key: 'pass', value: 'x' }, rep);
+  check('주인 화면 HTML 에 출처별 흐름 표와 전환율(%)이 렌더링된다',
+    funnelHtml.includes('id="fnTableVisitFlow"') && funnelHtml.includes('들어온 횟수')
+    && funnelHtml.includes('들어온→무료 비율') && funnelHtml.includes('무료→결제 비율')
+    && funnelHtml.includes('50.0%') && funnelHtml.includes('33.3%'));
+}
+
 console.log(`통과 ${passed} / 실패 ${failed}${skipped ? ` / 건너뜀 ${skipped}` : ''}  ·  모델 호출 ${generateCalls}회(가짜) · 실제 결제 0건`);
 if (failed) { console.log('\n실패 항목:'); for (const f of failures) console.log(`  - ${f}`); process.exit(1); }
 console.log('전부 통과.');
